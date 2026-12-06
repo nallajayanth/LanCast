@@ -1,78 +1,82 @@
-"""Interactive modern device card widget for desktop dashboard."""
+"""Interactive modern device card widget for desktop dashboard and network views."""
 
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
 )
 from PySide6.QtCore import Signal, Qt
-from core.device_model import NetworkDevice, DeviceCategory, OnlineStatus, ConnectionStatus
+from core.device_model import NetworkDevice, DeviceCategory, ConnectionStatus
 from ui.components.status_badge import StatusBadge
+from ui.components.icons import render_svg_pixmap
 
 
 class DeviceCard(QFrame):
-    """Card widget representing an individual discovered network device."""
+    """Polished card widget representing an individual discovered network device."""
 
     details_clicked = Signal(str)  # device_id
     pair_clicked = Signal(str)     # device_id
     connect_clicked = Signal(str)  # device_id
     mirror_clicked = Signal(str)   # device_id
 
-    CATEGORY_ICONS = {
-        DeviceCategory.MOBILE: "📱",
-        DeviceCategory.COMPUTER: "💻",
-        DeviceCategory.SMART_TV: "📺",
-        DeviceCategory.PRINTER: "🖨️",
-        DeviceCategory.IOT: "💡",
-        DeviceCategory.NETWORK_DEVICE: "🌐",
-        DeviceCategory.UNKNOWN: "📦"
+    CATEGORY_STYLE = {
+        DeviceCategory.MOBILE: ("mobile", "#38bdf8", "rgba(56, 189, 248, 0.14)", "rgba(56, 189, 248, 0.28)"),
+        DeviceCategory.COMPUTER: ("computer", "#818cf8", "rgba(129, 140, 248, 0.14)", "rgba(129, 140, 248, 0.28)"),
+        DeviceCategory.SMART_TV: ("tv", "#a78bfa", "rgba(167, 139, 250, 0.14)", "rgba(167, 139, 250, 0.28)"),
+        DeviceCategory.PRINTER: ("printer", "#94a3b8", "rgba(148, 163, 184, 0.14)", "rgba(148, 163, 184, 0.28)"),
+        DeviceCategory.IOT: ("iot", "#fbbf24", "rgba(251, 191, 36, 0.14)", "rgba(251, 191, 36, 0.28)"),
+        DeviceCategory.NETWORK_DEVICE: ("router", "#2dd4bf", "rgba(45, 212, 191, 0.14)", "rgba(45, 212, 191, 0.28)"),
+        DeviceCategory.UNKNOWN: ("unknown", "#94a3b8", "rgba(148, 163, 184, 0.12)", "rgba(148, 163, 184, 0.22)"),
     }
 
     def __init__(self, device: NetworkDevice, parent=None):
         super().__init__(parent)
         self.device = device
-        self.setProperty("class", "cardFrame")
-        self.setStyleSheet("""
-            QFrame.cardFrame {
-                background-color: #1e293b;
-                border: 1px solid #334155;
-                border-radius: 12px;
-                padding: 12px;
-            }
-            QFrame.cardFrame:hover {
-                border: 1px solid #0284c7;
-                background-color: #243248;
-            }
-        """)
+        self.setObjectName("deviceCard")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
 
-        # Header: Icon + Name + Online Badge
+        # Header: Tinted Icon Box + Name / Monospace IP+MAC + Online Pill
         header = QHBoxLayout()
-        icon = self.CATEGORY_ICONS.get(device.device_category, "📦")
-        self.icon_label = QLabel(icon)
-        self.icon_label.setStyleSheet("font-size: 24px;")
-        header.addWidget(self.icon_label)
+        header.setSpacing(12)
+
+        icon_key, icon_color, icon_bg, icon_border = self.CATEGORY_STYLE.get(
+            device.device_category, self.CATEGORY_STYLE[DeviceCategory.UNKNOWN]
+        )
+        icon_box = QLabel()
+        icon_box.setFixedSize(42, 42)
+        icon_box.setAlignment(Qt.AlignCenter)
+        icon_box.setPixmap(render_svg_pixmap(icon_key, color=icon_color, size=22))
+        icon_box.setStyleSheet(f"""
+            QLabel {{
+                background-color: {icon_bg};
+                border: 1px solid {icon_border};
+                border-radius: 11px;
+            }}
+        """)
+        header.addWidget(icon_box)
 
         title_box = QVBoxLayout()
-        title_box.setSpacing(1)
+        title_box.setSpacing(2)
         self.name_label = QLabel(device.display_name)
-        self.name_label.setStyleSheet("font-size: 15px; font-weight: bold; color: #f8fafc;")
+        self.name_label.setStyleSheet("font-size: 14px; font-weight: 700; color: #f8fafc;")
+        self.name_label.setToolTip(device.display_name)
         title_box.addWidget(self.name_label)
 
-        sub_info = f"{device.ip_address}" + (f" • {device.mac_address}" if device.mac_address else "")
+        sub_info = f"{device.ip_address}" + (f"  •  {device.mac_address}" if device.mac_address else "")
         self.sub_label = QLabel(sub_info)
-        self.sub_label.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.sub_label.setStyleSheet(
+            "font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; color: #94a3b8;"
+        )
         title_box.addWidget(self.sub_label)
-        header.addLayout(title_box)
-
-        header.addStretch()
+        header.addLayout(title_box, 1)
 
         self.status_badge = StatusBadge.from_online_status(device.online_status)
-        header.addWidget(self.status_badge)
+        header.addWidget(self.status_badge, 0, Qt.AlignTop)
         layout.addLayout(header)
 
-        # Middle Metadata: Manufacturer & Category & Discovery sources
+        # Metadata Tags Row
         meta_layout = QHBoxLayout()
         meta_layout.setSpacing(6)
 
@@ -80,7 +84,11 @@ class DeviceCard(QFrame):
         meta_layout.addWidget(cat_badge)
 
         if device.manufacturer and device.manufacturer != "Unknown":
-            v_badge = StatusBadge(device.manufacturer[:20], "default")
+            is_priv = "Randomized" in device.manufacturer
+            badge_kind = "warning" if is_priv else "default"
+            label_txt = "Private MAC" if is_priv else device.manufacturer[:22]
+            v_badge = StatusBadge(label_txt, badge_kind)
+            v_badge.setToolTip(device.manufacturer)
             meta_layout.addWidget(v_badge)
 
         if device.is_android:
@@ -89,96 +97,50 @@ class DeviceCard(QFrame):
 
         meta_layout.addStretch()
 
-        # Sources indicator
-        sources_text = ", ".join(sorted(device.discovery_sources)) or "Direct"
-        src_label = QLabel(f"via {sources_text}")
-        src_label.setStyleSheet("font-size: 10px; color: #64748b;")
+        sources_text = " · ".join(sorted(device.discovery_sources)) or "Direct"
+        src_label = QLabel(sources_text)
+        src_label.setStyleSheet("font-size: 10px; color: #64748b; font-weight: 500;")
         meta_layout.addWidget(src_label)
 
         layout.addLayout(meta_layout)
 
+        # Divider
+        divider = QFrame()
+        divider.setFrameShape(QFrame.HLine)
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background-color: #1b253b; border: none;")
+        layout.addWidget(divider)
+
         # Actions Row
         actions_layout = QHBoxLayout()
-        actions_layout.setSpacing(6)
+        actions_layout.setSpacing(8)
 
-        self.details_btn = QPushButton("Details")
-        self.details_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #334155;
-                color: #e2e8f0;
-                border: none;
-                border-radius: 6px;
-                padding: 5px 12px;
-                font-weight: 500;
-            }
-            QPushButton:hover { background-color: #475569; }
-        """)
+        self.details_btn = QPushButton("Inspect Details")
+        self.details_btn.setProperty("class", "secondaryButton")
+        self.details_btn.setCursor(Qt.PointingHandCursor)
         self.details_btn.clicked.connect(lambda: self.details_clicked.emit(self.device.device_id))
         actions_layout.addWidget(self.details_btn)
 
         actions_layout.addStretch()
 
-        # Android specific actions
         if device.is_android:
-            if device.is_mirror_eligible:
-                self.mirror_btn = QPushButton("Mirror Screen")
-                self.mirror_btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #0284c7;
-                        color: #ffffff;
-                        border: none;
-                        border-radius: 6px;
-                        padding: 5px 14px;
-                        font-weight: 600;
-                    }
-                    QPushButton:hover { background-color: #0369a1; }
-                """)
-                self.mirror_btn.clicked.connect(lambda: self.mirror_clicked.emit(self.device.device_id))
-                actions_layout.addWidget(self.mirror_btn)
-            elif device.android_connection_status == ConnectionStatus.CONNECTED:
-                self.mirror_btn = QPushButton("Start Mirror")
-                self.mirror_btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #0284c7;
-                        color: #ffffff;
-                        border: none;
-                        border-radius: 6px;
-                        padding: 5px 14px;
-                        font-weight: 600;
-                    }
-                    QPushButton:hover { background-color: #0369a1; }
-                """)
+            if device.is_mirror_eligible or device.android_connection_status == ConnectionStatus.CONNECTED:
+                self.mirror_btn = QPushButton("Cast Screen")
+                self.mirror_btn.setProperty("class", "primaryButton")
+                self.mirror_btn.setCursor(Qt.PointingHandCursor)
                 self.mirror_btn.clicked.connect(lambda: self.mirror_clicked.emit(self.device.device_id))
                 actions_layout.addWidget(self.mirror_btn)
             else:
-                self.connect_btn = QPushButton("Connect")
-                self.connect_btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #16a34a;
-                        color: #ffffff;
-                        border: none;
-                        border-radius: 6px;
-                        padding: 5px 12px;
-                        font-weight: 600;
-                    }
-                    QPushButton:hover { background-color: #15803d; }
-                """)
-                self.connect_btn.clicked.connect(lambda: self.connect_clicked.emit(self.device.device_id))
-                actions_layout.addWidget(self.connect_btn)
-
                 self.pair_btn = QPushButton("Pair")
-                self.pair_btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #475569;
-                        color: #ffffff;
-                        border: none;
-                        border-radius: 6px;
-                        padding: 5px 10px;
-                        font-weight: 500;
-                    }
-                    QPushButton:hover { background-color: #64748b; }
-                """)
+                self.pair_btn.setProperty("class", "secondaryButton")
+                self.pair_btn.setCursor(Qt.PointingHandCursor)
                 self.pair_btn.clicked.connect(lambda: self.pair_clicked.emit(self.device.device_id))
                 actions_layout.addWidget(self.pair_btn)
+
+                self.connect_btn = QPushButton("Connect")
+                self.connect_btn.setProperty("class", "successButton")
+                self.connect_btn.setCursor(Qt.PointingHandCursor)
+                self.connect_btn.clicked.connect(lambda: self.connect_clicked.emit(self.device.device_id))
+                actions_layout.addWidget(self.connect_btn)
 
         layout.addLayout(actions_layout)
