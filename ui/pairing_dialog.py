@@ -1,11 +1,14 @@
 """Pairing dialog for Android Wireless Debugging."""
 
+from typing import Optional
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QProgressBar, QMessageBox
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QProgressBar, QMessageBox, QFrame
 )
 from PySide6.QtCore import Qt
 from core.device_model import NetworkDevice
 from services.pairing_service import PairingService
+from ui.components.icons import render_svg_pixmap
 from workers.connection_worker import PairingWorker
 from utils.logger import get_logger
 
@@ -22,68 +25,87 @@ class PairingDialog(QDialog):
         self.worker: Optional[PairingWorker] = None
 
         self.setWindowTitle("Pair Android Device Wirelessly")
-        self.setFixedWidth(460)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #0f172a;
-                color: #f8fafc;
-            }
-        """)
+        self.setFixedWidth(480)
+        self.setStyleSheet("QDialog { background-color: #090d16; color: #f1f5f9; }")
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        layout.setSpacing(16)
         layout.setContentsMargins(24, 24, 24, 24)
 
-        # Title & instructions
+        # Header
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(40, 40)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setPixmap(render_svg_pixmap("android", "#4ade80", 22))
+        icon_lbl.setStyleSheet("""
+            QLabel {
+                background-color: rgba(34, 197, 94, 0.14);
+                border: 1px solid rgba(34, 197, 94, 0.30);
+                border-radius: 10px;
+            }
+        """)
+        header.addWidget(icon_lbl)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
         title = QLabel(f"Pair with {device.display_name}")
-        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #38bdf8;")
-        layout.addWidget(title)
+        title.setStyleSheet("font-size: 17px; font-weight: 700; color: #f8fafc;")
+        title_col.addWidget(title)
 
+        ip_sub = QLabel(f"Target IP: {device.ip_address}")
+        ip_sub.setStyleSheet("font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; color: #38bdf8;")
+        title_col.addWidget(ip_sub)
+        header.addLayout(title_col, 1)
+        layout.addLayout(header)
+
+        # Instructions Card
+        guide_card = QFrame()
+        guide_card.setObjectName("pairingGuideCard")
+        guide_card.setStyleSheet("""
+            QFrame#pairingGuideCard {
+                background-color: #111a2e;
+                border: 1px solid #1e293b;
+                border-radius: 10px;
+            }
+        """)
+        gl = QVBoxLayout(guide_card)
+        gl.setContentsMargins(14, 12, 14, 12)
         steps = QLabel(
-            "1. On your Android phone, open <b>Settings → Developer options</b>.<br>"
-            "2. Enable <b>Wireless debugging</b>.<br>"
-            "3. Tap <b>Pair device with pairing code</b>.<br>"
-            "4. Enter the displayed <b>Port</b> and <b>6-digit code</b> below."
+            "<div style='color:#cbd5e1; line-height:155%; font-size:12px;'>"
+            "<b>1.</b> On your phone, open <b>Settings → Developer options</b>.<br>"
+            "<b>2.</b> Enable <b>Wireless debugging</b> and tap <b>Pair device with pairing code</b>.<br>"
+            "<b>3.</b> Enter the displayed <b>Port</b> and <b>6-digit Wi-Fi pairing code</b> below."
+            "</div>"
         )
-        steps.setStyleSheet("color: #cbd5e1; line-height: 140%; font-size: 12px;")
+        steps.setTextFormat(Qt.RichText)
         steps.setWordWrap(True)
-        layout.addWidget(steps)
+        gl.addWidget(steps)
+        layout.addWidget(guide_card)
 
-        # IP Display
-        ip_row = QHBoxLayout()
-        ip_lbl = QLabel("Device IP:")
-        ip_lbl.setStyleSheet("color: #94a3b8; font-weight: 500;")
-        ip_val = QLabel(device.ip_address)
-        ip_val.setStyleSheet("color: #f8fafc; font-weight: bold;")
-        ip_row.addWidget(ip_lbl)
-        ip_row.addWidget(ip_val)
-        ip_row.addStretch()
-        layout.addLayout(ip_row)
-
-        # Port Field
+        # Form Fields
         port_row = QHBoxLayout()
-        port_lbl = QLabel("Pairing Port:")
-        port_lbl.setStyleSheet("color: #94a3b8; font-weight: 500;")
+        port_lbl = QLabel("Pairing Port")
+        port_lbl.setStyleSheet("color: #cbd5e1; font-weight: 600; min-width: 110px;")
         self.port_input = QLineEdit()
-        self.port_input.setPlaceholderText("e.g. 37000-45000")
+        self.port_input.setPlaceholderText("e.g. 37123")
         if device.adb_pairing_port:
             self.port_input.setText(str(device.adb_pairing_port))
         port_row.addWidget(port_lbl)
-        port_row.addWidget(self.port_input)
+        port_row.addWidget(self.port_input, 1)
         layout.addLayout(port_row)
 
-        # Pairing Code Field
         code_row = QHBoxLayout()
-        code_lbl = QLabel("Pairing Code:")
-        code_lbl.setStyleSheet("color: #94a3b8; font-weight: 500;")
+        code_lbl = QLabel("Pairing Code")
+        code_lbl.setStyleSheet("color: #cbd5e1; font-weight: 600; min-width: 110px;")
         self.code_input = QLineEdit()
         self.code_input.setPlaceholderText("6-digit code")
         self.code_input.setMaxLength(6)
         code_row.addWidget(code_lbl)
-        code_row.addWidget(self.code_input)
+        code_row.addWidget(self.code_input, 1)
         layout.addLayout(code_row)
 
-        # Progress / Status
         self.status_label = QLabel("")
         self.status_label.setStyleSheet("color: #38bdf8; font-size: 12px;")
         self.status_label.setVisible(False)
@@ -100,22 +122,13 @@ class PairingDialog(QDialog):
 
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setProperty("class", "secondaryButton")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
         self.cancel_btn.clicked.connect(self.reject)
         btn_layout.addWidget(self.cancel_btn)
 
         self.pair_btn = QPushButton("Pair Device")
         self.pair_btn.setProperty("class", "primaryButton")
-        self.pair_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #0284c7;
-                color: #ffffff;
-                border: none;
-                border-radius: 8px;
-                padding: 8px 20px;
-                font-weight: 600;
-            }
-            QPushButton:hover { background-color: #0369a1; }
-        """)
+        self.pair_btn.setCursor(Qt.PointingHandCursor)
         self.pair_btn.clicked.connect(self.start_pairing)
         btn_layout.addWidget(self.pair_btn)
 
