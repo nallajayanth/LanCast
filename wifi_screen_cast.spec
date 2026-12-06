@@ -18,6 +18,7 @@ hiddenimports = [
     'PySide6.QtCore',
     'PySide6.QtGui',
     'PySide6.QtWidgets',
+    'PySide6.QtSvg',
     'psutil',
     'scapy',
     'scapy.layers.l2',

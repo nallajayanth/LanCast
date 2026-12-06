@@ -1,17 +1,18 @@
 """Settings and configuration management page."""
 
-import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QSpinBox,
-    QCheckBox, QLineEdit, QFileDialog, QFrame, QScrollArea, QMessageBox, QGroupBox
+    QCheckBox, QLineEdit, QFileDialog, QFrame, QScrollArea, QMessageBox
 )
 from PySide6.QtCore import Signal, Qt
 from app.config import AppConfig
-from discovery.interface_detector import InterfaceDetector, NetworkInterfaceInfo
+from discovery.interface_detector import InterfaceDetector
 from services.adb_service import ADBService
 from services.mirror_service import MirrorService
+from ui.components.icons import render_svg_pixmap
 from utils.config_manager import ConfigManager
 from utils.logger import get_logger
+from utils.network_utils import is_npcap_installed
 
 logger = get_logger("SettingsPage")
 
@@ -35,58 +36,41 @@ class SettingsPage(QWidget):
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         container = QWidget()
+        container.setObjectName("transparentContainer")
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(20)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(18)
 
         # Header
-        header = QVBoxLayout()
-        title = QLabel("Application Settings")
-        title.setStyleSheet("font-size: 22px; font-weight: bold; color: #f8fafc;")
-        header.addWidget(title)
+        header = QHBoxLayout()
+        header_text = QVBoxLayout()
+        header_text.setSpacing(3)
+        title = QLabel("Settings")
+        title.setStyleSheet("font-size: 24px; font-weight: 700; color: #f8fafc;")
+        header_text.addWidget(title)
 
-        subtitle = QLabel("Configure network scanning, discovery engines, ADB, and scrcpy mirroring.")
+        subtitle = QLabel("Configure network adapter selection, discovery engines, ADB, and scrcpy stream quality")
         subtitle.setStyleSheet("color: #94a3b8; font-size: 13px;")
-        header.addWidget(subtitle)
+        header_text.addWidget(subtitle)
+        header.addLayout(header_text)
+        header.addStretch()
+
+        self.save_btn = QPushButton("Save Settings")
+        self.save_btn.setProperty("class", "primaryButton")
+        self.save_btn.setCursor(Qt.PointingHandCursor)
+        self.save_btn.clicked.connect(self.save_settings)
+        header.addWidget(self.save_btn)
         layout.addLayout(header)
 
-        # Group 1: Network & Discovery
-        net_group = self._build_network_group()
-        layout.addWidget(net_group)
-
-        # Group 2: Android Debug Bridge (ADB)
-        adb_group = self._build_adb_group()
-        layout.addWidget(adb_group)
-
-        # Group 3: Scrcpy Screen Mirroring
-        scrcpy_group = self._build_scrcpy_group()
-        layout.addWidget(scrcpy_group)
-
-        # Save Button
-        save_layout = QHBoxLayout()
-        save_layout.addStretch()
-
-        self.save_btn = QPushButton("💾 Save Settings")
-        self.save_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #0284c7;
-                color: #ffffff;
-                border: none;
-                border-radius: 8px;
-                padding: 10px 24px;
-                font-weight: 600;
-                font-size: 14px;
-            }
-            QPushButton:hover { background-color: #0369a1; }
-        """)
-        self.save_btn.clicked.connect(self.save_settings)
-        save_layout.addWidget(self.save_btn)
-        layout.addLayout(save_layout)
-
+        # Sections
+        layout.addWidget(self._build_network_group())
+        layout.addWidget(self._build_adb_group())
+        layout.addWidget(self._build_scrcpy_group())
         layout.addStretch()
+
         scroll.setWidget(container)
 
         main_vbox = QVBoxLayout(self)
@@ -95,51 +79,68 @@ class SettingsPage(QWidget):
 
         self.load_values()
 
-    def _create_frame(self, title_text: str) -> tuple[QFrame, QVBoxLayout]:
+    def _create_frame(self, title_text: str, icon_name: str, accent: str) -> tuple[QFrame, QVBoxLayout]:
         frame = QFrame()
+        frame.setObjectName("settingsGroupCard")
         frame.setStyleSheet("""
-            QFrame {
-                background-color: #1e293b;
-                border: 1px solid #334155;
-                border-radius: 10px;
-                padding: 16px;
+            QFrame#settingsGroupCard {
+                background-color: #111a2e;
+                border: 1px solid #1e293b;
+                border-radius: 14px;
             }
         """)
         flayout = QVBoxLayout(frame)
-        flayout.setSpacing(12)
+        flayout.setContentsMargins(20, 18, 20, 18)
+        flayout.setSpacing(14)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(28, 28)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setPixmap(render_svg_pixmap(icon_name, accent, 16))
+        icon_lbl.setStyleSheet(f"""
+            QLabel {{
+                background-color: rgba(56, 189, 248, 0.12);
+                border-radius: 8px;
+            }}
+        """)
+        head.addWidget(icon_lbl)
+
         flabel = QLabel(title_text)
-        flabel.setStyleSheet("font-size: 15px; font-weight: bold; color: #38bdf8;")
-        flayout.addWidget(flabel)
+        flabel.setStyleSheet("font-size: 15px; font-weight: 700; color: #f8fafc;")
+        head.addWidget(flabel)
+        head.addStretch()
+        flayout.addLayout(head)
+
         return frame, flayout
 
     def _build_network_group(self) -> QWidget:
-        frame, flayout = self._create_frame("🌐 Network & Discovery Configuration")
+        frame, flayout = self._create_frame("Network & Discovery", "network", "#38bdf8")
 
-        # Interface selector
         iface_row = QHBoxLayout()
-        iface_lbl = QLabel("Selected Interface:")
-        iface_lbl.setStyleSheet("font-weight: 500; min-width: 150px;")
+        iface_lbl = QLabel("Network Interface")
+        iface_lbl.setStyleSheet("font-weight: 500; color: #cbd5e1; min-width: 150px;")
         self.iface_combo = QComboBox()
         self.populate_interfaces()
         iface_row.addWidget(iface_lbl)
         iface_row.addWidget(self.iface_combo, 1)
         flayout.addLayout(iface_row)
 
-        # Discovery checkboxes
-        flayout.addWidget(QLabel("Enabled Discovery Engines:"))
-        engines_layout = QHBoxLayout()
-        self.arp_cb = QCheckBox("ARP Discovery (Scapy Layer 2)")
-        self.neighbor_cb = QCheckBox("Windows Neighbor Cache")
-        self.mdns_cb = QCheckBox("mDNS Service Discovery (Zeroconf)")
-        engines_layout.addWidget(self.arp_cb)
-        engines_layout.addWidget(self.neighbor_cb)
-        engines_layout.addWidget(self.mdns_cb)
-        flayout.addLayout(engines_layout)
+        eng_lbl = QLabel("Enabled Discovery Engines")
+        eng_lbl.setStyleSheet("font-weight: 500; color: #cbd5e1;")
+        flayout.addWidget(eng_lbl)
 
-        # Scan Timeout
+        self.arp_cb = QCheckBox("ARP Sweep (Scapy L2 / Windows Native SendARP)")
+        self.neighbor_cb = QCheckBox("Windows Neighbor Cache (Get-NetNeighbor / arp -a)")
+        self.mdns_cb = QCheckBox("mDNS && SSDP/UPnP Service Discovery")
+        flayout.addWidget(self.arp_cb)
+        flayout.addWidget(self.neighbor_cb)
+        flayout.addWidget(self.mdns_cb)
+
         timeout_row = QHBoxLayout()
-        timeout_lbl = QLabel("Scan Timeout (seconds):")
-        timeout_lbl.setStyleSheet("min-width: 150px;")
+        timeout_lbl = QLabel("Scan Timeout (seconds)")
+        timeout_lbl.setStyleSheet("font-weight: 500; color: #cbd5e1; min-width: 150px;")
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(2, 60)
         self.timeout_spin.setValue(8)
@@ -148,22 +149,38 @@ class SettingsPage(QWidget):
         timeout_row.addStretch()
         flayout.addLayout(timeout_row)
 
+        npcap_ok = is_npcap_installed()
+        npcap_note = QLabel(
+            "● Npcap detected (Scapy Layer 2 active)"
+            if npcap_ok
+            else "● Npcap not installed — Windows native SendARP fallback is active automatically"
+        )
+        npcap_note.setWordWrap(True)
+        npcap_note.setStyleSheet(
+            f"color: {'#34d399' if npcap_ok else '#94a3b8'}; font-size: 12px;"
+        )
+        flayout.addWidget(npcap_note)
+
         return frame
 
     def _build_adb_group(self) -> QWidget:
-        frame, flayout = self._create_frame("🤖 Android Debug Bridge (ADB)")
+        frame, flayout = self._create_frame("Android Debug Bridge (ADB)", "android", "#4ade80")
 
         row = QHBoxLayout()
-        lbl = QLabel("ADB Executable:")
-        lbl.setStyleSheet("min-width: 150px;")
+        row.setSpacing(8)
+        lbl = QLabel("ADB Executable")
+        lbl.setStyleSheet("font-weight: 500; color: #cbd5e1; min-width: 150px;")
         self.adb_path_input = QLineEdit()
-        self.adb_path_input.setPlaceholderText("Auto-detect from PATH or Android SDK")
-        
+        self.adb_path_input.setPlaceholderText("Auto-detect from PATH, resources/adb, or Android SDK")
+
         browse_btn = QPushButton("Browse...")
+        browse_btn.setProperty("class", "secondaryButton")
+        browse_btn.setCursor(Qt.PointingHandCursor)
         browse_btn.clicked.connect(self._browse_adb)
 
         test_btn = QPushButton("Test ADB")
-        test_btn.setStyleSheet("background-color: #334155;")
+        test_btn.setProperty("class", "secondaryButton")
+        test_btn.setCursor(Qt.PointingHandCursor)
         test_btn.clicked.connect(self._test_adb)
 
         row.addWidget(lbl)
@@ -173,25 +190,29 @@ class SettingsPage(QWidget):
         flayout.addLayout(row)
 
         self.adb_status_lbl = QLabel("")
-        self.adb_status_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.adb_status_lbl.setStyleSheet("font-size: 12px; color: #94a3b8;")
         flayout.addWidget(self.adb_status_lbl)
 
         return frame
 
     def _build_scrcpy_group(self) -> QWidget:
-        frame, flayout = self._create_frame("📱 Scrcpy Mirroring Engine & Stream Quality")
+        frame, flayout = self._create_frame("Scrcpy Mirroring & Stream Quality", "mirror", "#a78bfa")
 
         row = QHBoxLayout()
-        lbl = QLabel("scrcpy Executable:")
-        lbl.setStyleSheet("min-width: 150px;")
+        row.setSpacing(8)
+        lbl = QLabel("scrcpy Executable")
+        lbl.setStyleSheet("font-weight: 500; color: #cbd5e1; min-width: 150px;")
         self.scrcpy_path_input = QLineEdit()
         self.scrcpy_path_input.setPlaceholderText("Auto-detect from PATH or resources/scrcpy")
 
         browse_btn = QPushButton("Browse...")
+        browse_btn.setProperty("class", "secondaryButton")
+        browse_btn.setCursor(Qt.PointingHandCursor)
         browse_btn.clicked.connect(self._browse_scrcpy)
 
         test_btn = QPushButton("Test scrcpy")
-        test_btn.setStyleSheet("background-color: #334155;")
+        test_btn.setProperty("class", "secondaryButton")
+        test_btn.setCursor(Qt.PointingHandCursor)
         test_btn.clicked.connect(self._test_scrcpy)
 
         row.addWidget(lbl)
@@ -201,22 +222,22 @@ class SettingsPage(QWidget):
         flayout.addLayout(row)
 
         self.scrcpy_status_lbl = QLabel("")
-        self.scrcpy_status_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.scrcpy_status_lbl.setStyleSheet("font-size: 12px; color: #94a3b8;")
         flayout.addWidget(self.scrcpy_status_lbl)
 
-        # Video quality options
         quality_row = QHBoxLayout()
-        quality_row.addWidget(QLabel("Video Bitrate:"))
+        quality_row.setSpacing(12)
+        quality_row.addWidget(QLabel("Bitrate"))
         self.bitrate_combo = QComboBox()
         self.bitrate_combo.addItems(["2M", "4M", "8M", "12M", "16M", "24M"])
         quality_row.addWidget(self.bitrate_combo)
 
-        quality_row.addWidget(QLabel("Max FPS:"))
+        quality_row.addWidget(QLabel("Max FPS"))
         self.fps_combo = QComboBox()
         self.fps_combo.addItems(["30", "60", "90", "120"])
         quality_row.addWidget(self.fps_combo)
 
-        quality_row.addWidget(QLabel("Max Resolution:"))
+        quality_row.addWidget(QLabel("Max Resolution"))
         self.res_combo = QComboBox()
         self.res_combo.addItems(["1080", "1440", "1920", "2560", "0 (Native)"])
         quality_row.addWidget(self.res_combo)
@@ -224,15 +245,12 @@ class SettingsPage(QWidget):
         quality_row.addStretch()
         flayout.addLayout(quality_row)
 
-        # Flags
-        flags_row = QHBoxLayout()
-        self.stay_awake_cb = QCheckBox("Prevent phone from sleeping (--stay-awake)")
+        self.stay_awake_cb = QCheckBox("Keep phone awake (--stay-awake)")
         self.turn_off_cb = QCheckBox("Turn phone screen off while mirroring")
         self.fullscreen_cb = QCheckBox("Start mirror window in fullscreen")
-        flags_row.addWidget(self.stay_awake_cb)
-        flags_row.addWidget(self.turn_off_cb)
-        flags_row.addWidget(self.fullscreen_cb)
-        flayout.addLayout(flags_row)
+        flayout.addWidget(self.stay_awake_cb)
+        flayout.addWidget(self.turn_off_cb)
+        flayout.addWidget(self.fullscreen_cb)
 
         return frame
 
@@ -248,7 +266,6 @@ class SettingsPage(QWidget):
 
     def load_values(self):
         cfg = self.config_manager.config
-        # Select interface
         if cfg.selected_interface:
             idx = self.iface_combo.findData(cfg.selected_interface)
             if idx >= 0:
@@ -300,7 +317,6 @@ class SettingsPage(QWidget):
 
         saved = self.config_manager.save(cfg)
         if saved:
-            # Update service custom paths
             self.adb_service._custom_path = cfg.adb_path or None
             self.mirror_service.config = cfg
             self.settings_saved.emit(cfg)
@@ -318,16 +334,16 @@ class SettingsPage(QWidget):
         svc = ADBService(custom)
         exe = svc.find_adb_executable()
         if not exe:
-            self.adb_status_lbl.setText("❌ adb.exe not found. Please install Android SDK or provide path.")
-            self.adb_status_lbl.setStyleSheet("color: #ef4444;")
+            self.adb_status_lbl.setText("✕ adb.exe not found. Install Android Platform Tools or browse to it.")
+            self.adb_status_lbl.setStyleSheet("color: #f87171;")
             return
         ver = svc.get_version()
         if ver:
-            self.adb_status_lbl.setText(f"✓ Found at: {exe} ({ver})")
-            self.adb_status_lbl.setStyleSheet("color: #22c55e;")
+            self.adb_status_lbl.setText(f"✓ Found: {exe} ({ver})")
+            self.adb_status_lbl.setStyleSheet("color: #34d399;")
         else:
-            self.adb_status_lbl.setText(f"✓ Found at: {exe} (Could not query version)")
-            self.adb_status_lbl.setStyleSheet("color: #f59e0b;")
+            self.adb_status_lbl.setText(f"✓ Found: {exe} (Version check unavailable)")
+            self.adb_status_lbl.setStyleSheet("color: #fbbf24;")
 
     def _browse_scrcpy(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select scrcpy.exe", "", "Executables (*.exe);;All Files (*)")
@@ -340,8 +356,8 @@ class SettingsPage(QWidget):
         svc = MirrorService(cfg)
         exe = svc.find_scrcpy_executable()
         if exe:
-            self.scrcpy_status_lbl.setText(f"✓ Found at: {exe}")
-            self.scrcpy_status_lbl.setStyleSheet("color: #22c55e;")
+            self.scrcpy_status_lbl.setText(f"✓ Found: {exe}")
+            self.scrcpy_status_lbl.setStyleSheet("color: #34d399;")
         else:
-            self.scrcpy_status_lbl.setText("❌ scrcpy.exe not found. Please download scrcpy or provide path.")
-            self.scrcpy_status_lbl.setStyleSheet("color: #ef4444;")
+            self.scrcpy_status_lbl.setText("✕ scrcpy.exe not found. Download scrcpy or browse to it.")
+            self.scrcpy_status_lbl.setStyleSheet("color: #f87171;")
