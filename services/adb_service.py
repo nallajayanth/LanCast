@@ -24,6 +24,15 @@ class ConnectedADBDevice:
     device_name: Optional[str] = None
 
 
+@dataclass
+class AdbMdnsService:
+    """Represents a wireless debugging endpoint from `adb mdns services`."""
+    instance_name: str
+    service_type: str  # e.g. '_adb-tls-connect._tcp' or '_adb-tls-pairing._tcp'
+    ip_address: str
+    port: int
+
+
 class ADBService:
     """Safely wraps Android Debug Bridge executable commands."""
 
@@ -134,6 +143,42 @@ class ADBService:
         except Exception as e:
             logger.error(f"Error querying ADB devices: {e}")
         return devices
+
+    def list_mdns_services(self) -> List[AdbMdnsService]:
+        """Parse `adb mdns services` output for wireless debugging pairing/connect endpoints."""
+        services: List[AdbMdnsService] = []
+        try:
+            exe = self.get_executable()
+            proc = subprocess.run([exe, "mdns", "services"], capture_output=True, text=True, timeout=5, check=False)
+            if proc.returncode != 0:
+                return services
+
+            for raw_line in proc.stdout.strip().splitlines():
+                line = raw_line.strip()
+                if not line or line.lower().startswith("list of discovered"):
+                    continue
+                parts = re.split(r"\s+", line)
+                if len(parts) < 3:
+                    continue
+                instance_name = parts[0]
+                service_type = parts[1]
+                endpoint = parts[2]
+                if ":" not in endpoint:
+                    continue
+                ip_part, port_part = endpoint.rsplit(":", 1)
+                if not port_part.isdigit():
+                    continue
+                # Accept IPv4 addresses cleanly
+                if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip_part):
+                    services.append(AdbMdnsService(
+                        instance_name=instance_name,
+                        service_type=service_type,
+                        ip_address=ip_part,
+                        port=int(port_part),
+                    ))
+        except Exception as e:
+            logger.debug(f"Error querying ADB mDNS services: {e}")
+        return services
 
     def pair_device(self, host: str, port: int, pairing_code: str) -> Tuple[bool, str]:
         """

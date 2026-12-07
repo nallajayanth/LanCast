@@ -1,8 +1,8 @@
 """Central discovery coordinator orchestrating ARP, mDNS, SSDP, and OS neighbor discovery."""
 
 import threading
-from typing import Callable, List, Optional
-from core.device_model import NetworkDevice, OnlineStatus, ServiceInfo, PairingStatus
+from typing import Callable, List, Optional, TYPE_CHECKING
+from core.device_model import NetworkDevice, OnlineStatus, ServiceInfo, PairingStatus, ConnectionStatus
 from core.device_registry import DeviceRegistry
 from core.exceptions import NpcapUnavailableError
 from core.scan_state import ScanPhase, ScanProgress
@@ -16,14 +16,18 @@ from discovery.vendor_lookup import VendorLookup
 from utils.logger import get_logger
 from utils.network_utils import generate_device_id, normalize_ip, normalize_mac
 
+if TYPE_CHECKING:
+    from services.adb_service import ADBService
+
 logger = get_logger("DiscoveryCoordinator")
 
 
 class DiscoveryCoordinator:
     """Coordinates and merges all network discovery methods."""
 
-    def __init__(self, registry: DeviceRegistry):
+    def __init__(self, registry: DeviceRegistry, adb_service: Optional["ADBService"] = None):
         self.registry = registry
+        self.adb_service = adb_service
         self.vendor_lookup = VendorLookup.get_instance()
         self.hostname_resolver = HostnameResolver()
         self.arp_scanner = ArpScanner()
@@ -190,10 +194,15 @@ class DiscoveryCoordinator:
             try:
                 self.mdns_scanner.scan_sync(
                     duration=min(timeout / 2, 3.5),
-                    on_service_found=on_mdns_found
+                    on_service_found=on_mdns_found,
+                    bind_ip=interface.ip_address,
                 )
             except Exception as e:
                 logger.error(f"mDNS scan error: {e}")
+
+        # 4c. Official ADB Wireless & Attached Device Discovery
+        if not self._stop_event.is_set():
+            self.scan_adb_devices()
 
         # 4b. SSDP / UPnP Discovery (Smart TVs, Routers, Consoles, Media devices)
         if not self._stop_event.is_set():
@@ -233,10 +242,14 @@ class DiscoveryCoordinator:
         if not self._stop_event.is_set():
             report(ScanPhase.RESOLVING_HOSTNAMES, 85, "Resolving hostnames (DNS & NetBIOS)...")
             all_devices = self.registry.get_all()
-            ips_to_resolve = [d.ip_address for d in all_devices if not d.hostname]
+            ips_to_resolve = [d.ip_address for d in all_devices if not d.hostname and d.ip_address != "USB"]
             if ips_to_resolve:
-                name_map = self.hostname_resolver.resolve_batch_with_sources(ips_to_resolve)
+                name_map = self.hostname_resolver.resolve_batch_with_sources(
+                    ips_to_resolve, stop_event=self._stop_event
+                )
                 for ip, (name, source_tag) in name_map.items():
+                    if self._stop_event.is_set():
+                        break
                     if name:
                         self.registry.add_or_update(NetworkDevice(
                             device_id=generate_device_id(None, ip, name),
@@ -272,3 +285,74 @@ class DiscoveryCoordinator:
             self._is_scanning = False
 
         return self.registry.get_all()
+
+    def scan_adb_devices(self) -> List[NetworkDevice]:
+        """
+        Query ADB directly (`adb mdns services` and `adb devices -l`) to discover
+        Android wireless debugging endpoints and connected/paired devices.
+        """
+        if not self.adb_service or not self.adb_service.is_available():
+            return []
+
+        discovered: List[NetworkDevice] = []
+        try:
+            # 1. ADB built-in mDNS discovery (Wireless Debugging pairing/connect ports)
+            for svc in self.adb_service.list_mdns_services():
+                is_pairing = "pairing" in svc.service_type
+                is_connect = "connect" in svc.service_type
+                svc_info = ServiceInfo(
+                    service_type=svc.service_type,
+                    name=svc.instance_name,
+                    port=svc.port,
+                    ip_address=svc.ip_address,
+                )
+                dev = NetworkDevice(
+                    device_id=generate_device_id(None, svc.ip_address, svc.instance_name),
+                    ip_address=svc.ip_address,
+                    discovery_sources={"ADB-mDNS"},
+                    advertised_services=[svc_info],
+                    online_status=OnlineStatus.ONLINE,
+                    is_android=True,
+                    android_debugging_available=True,
+                    adb_pairing_port=svc.port if is_pairing else None,
+                    adb_connect_port=svc.port if is_connect else None,
+                    android_pairing_status=PairingStatus.PAIRING_AVAILABLE if is_pairing else PairingStatus.UNPAIRED,
+                )
+                discovered.append(self.registry.add_or_update(dev))
+
+            # 2. Active/attached ADB devices (`adb devices -l`)
+            for adb_dev in self.adb_service.list_devices():
+                serial = adb_dev.serial
+                ip_addr = "USB"
+                port_val: Optional[int] = None
+                if ":" in serial:
+                    ip_part, port_part = serial.rsplit(":", 1)
+                    norm = normalize_ip(ip_part)
+                    if norm and port_part.isdigit():
+                        ip_addr = norm
+                        port_val = int(port_part)
+
+                conn_state = (
+                    ConnectionStatus.CONNECTED
+                    if adb_dev.state == "device"
+                    else ConnectionStatus.CONNECTION_FAILED
+                )
+                friendly = (adb_dev.model or adb_dev.device_name or serial).replace("_", " ")
+                dev = NetworkDevice(
+                    device_id=generate_device_id(None, ip_addr, serial if ip_addr == "USB" else friendly),
+                    ip_address=ip_addr,
+                    hostname=friendly,
+                    discovery_sources={"ADB" if ip_addr != "USB" else "ADB-USB"},
+                    online_status=OnlineStatus.ONLINE if adb_dev.state != "offline" else OnlineStatus.OFFLINE,
+                    is_android=True,
+                    android_debugging_available=True,
+                    android_pairing_status=PairingStatus.PAIRED if adb_dev.state == "device" else PairingStatus.UNPAIRED,
+                    android_connection_status=conn_state,
+                    adb_connect_port=port_val,
+                    adb_serial=serial,
+                )
+                discovered.append(self.registry.add_or_update(dev))
+        except Exception as e:
+            logger.debug(f"ADB device discovery error: {e}")
+
+        return discovered

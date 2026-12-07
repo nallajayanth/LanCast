@@ -40,11 +40,10 @@ class WiFiScreenCastApp:
         self.qt_app.setApplicationVersion("1.0.0")
 
         # Core Domain & Services
-        self.registry = DeviceRegistry()
-        self.coordinator = DiscoveryCoordinator(self.registry)
-        
         cfg = self.config_manager.config
+        self.registry = DeviceRegistry()
         self.adb_service = ADBService(cfg.adb_path or None)
+        self.coordinator = DiscoveryCoordinator(self.registry, adb_service=self.adb_service)
         self.pairing_service = PairingService(self.adb_service, self.registry)
         self.connection_service = ConnectionService(self.adb_service, self.registry)
         self.mirror_service = MirrorService(cfg, ProcessManager.get_instance())
