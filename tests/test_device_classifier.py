@@ -80,3 +80,16 @@ def test_classify_computer():
     cat, conf, is_android, _ = DeviceClassifier.classify(dev)
     assert cat == DeviceCategory.COMPUTER
     assert is_android is False
+
+
+def test_classify_android_hotspot_gateway():
+    dev = NetworkDevice(
+        device_id="dev6",
+        ip_address="10.254.230.145",
+        hostname="Gateway / Hotspot (realme 12x 5G)",
+        manufacturer="Randomized MAC (Privacy)",
+        discovery_sources={"Gateway", "WindowsARP"},
+    )
+    cat, conf, is_android, _ = DeviceClassifier.classify(dev)
+    assert cat == DeviceCategory.MOBILE
+    assert is_android is True

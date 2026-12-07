@@ -66,3 +66,24 @@ def test_missing_adb_raises_exception():
     with patch.object(service, "find_adb_executable", return_value=None):
         with pytest.raises(ADBNotFoundError):
             service.get_executable()
+
+
+def test_parse_adb_mdns_services():
+    mock_stdout = """List of discovered mdns services
+adb-R58M1234-xyz\t_adb-tls-connect._tcp\t10.10.26.50:38421
+adb-R58M1234-pair\t_adb-tls-pairing._tcp\t10.10.26.50:41992
+"""
+    mock_proc = MagicMock()
+    mock_proc.returncode = 0
+    mock_proc.stdout = mock_stdout
+
+    service = ADBService("/mock/adb.exe")
+    with patch("subprocess.run", return_value=mock_proc):
+        with patch.object(service, "get_executable", return_value="/mock/adb.exe"):
+            services = service.list_mdns_services()
+            assert len(services) == 2
+            assert services[0].service_type == "_adb-tls-connect._tcp"
+            assert services[0].ip_address == "10.10.26.50"
+            assert services[0].port == 38421
+            assert services[1].service_type == "_adb-tls-pairing._tcp"
+            assert services[1].port == 41992

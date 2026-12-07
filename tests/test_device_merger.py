@@ -84,3 +84,30 @@ def test_merge_device_attributes():
     assert merged.online_status == OnlineStatus.ONLINE
     assert len(merged.advertised_services) == 1
     assert merged.is_android is True
+
+
+def test_merge_adb_connection_status_and_local_host_preservation():
+    from core.device_model import ConnectionStatus, PairingStatus
+
+    merger = DeviceMerger()
+    target = NetworkDevice(
+        device_id="mac_112233445566",
+        ip_address="10.10.26.50",
+        mac_address="11:22:33:44:55:66",
+        is_android=True,
+        android_pairing_status=PairingStatus.PAIRED,
+    )
+    update = NetworkDevice(
+        device_id="host_abc",
+        ip_address="10.10.26.50",
+        is_android=True,
+        android_debugging_available=True,
+        android_connection_status=ConnectionStatus.CONNECTED,
+        adb_connect_port=38421,
+        adb_serial="10.10.26.50:38421",
+    )
+    merged = merger.merge_device(target, update)
+    assert merged.android_connection_status == ConnectionStatus.CONNECTED
+    assert merged.android_pairing_status == PairingStatus.PAIRED
+    assert merged.adb_serial == "10.10.26.50:38421"
+    assert merged.is_mirror_eligible is True

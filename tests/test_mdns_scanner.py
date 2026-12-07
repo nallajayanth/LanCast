@@ -36,3 +36,24 @@ def test_mdns_scanner_stop():
     scanner._stop_event.clear()
     scanner.stop()
     assert scanner._stop_event.is_set()
+
+
+def test_mdns_listener_skips_ipv6_and_picks_ipv4():
+    discovered = []
+    listener = MdnsListener(on_service_discovered=lambda s: discovered.append(s))
+
+    mock_zc = MagicMock()
+    mock_info = MagicMock()
+    mock_info.port = 39421
+    mock_info.server = "Android.local."
+    mock_info.addresses = [b"\xfe\x80" + b"\x00" * 14, socket.inet_aton("10.10.26.44")]
+    mock_info.parsed_scoped_addresses.return_value = ["fe80::1%12", "10.10.26.44"]
+    mock_info.properties = {}
+
+    mock_zc.get_service_info.return_value = mock_info
+
+    listener.add_service(mock_zc, "_adb-tls-connect._tcp.local.", "adb-test._adb-tls-connect._tcp.local.")
+
+    assert len(discovered) == 1
+    assert discovered[0].ip_address == "10.10.26.44"
+    assert discovered[0].port == 39421
