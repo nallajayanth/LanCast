@@ -76,15 +76,23 @@ class MdnsListener(ServiceListener):
             if not info:
                 return
 
-            # Extract IP address
+            # Extract IPv4 address (parsed_scoped_addresses may list IPv6 link-local first)
             ip = None
-            if info.parsed_scoped_addresses():
-                ip = normalize_ip(info.parsed_scoped_addresses()[0])
-            elif info.addresses:
-                try:
-                    ip = normalize_ip(socket.inet_ntoa(info.addresses[0]))
-                except Exception:
-                    pass
+            for raw_addr in (info.parsed_scoped_addresses() or []):
+                candidate = normalize_ip(raw_addr)
+                if candidate:
+                    ip = candidate
+                    break
+            if not ip and info.addresses:
+                for raw_bytes in info.addresses:
+                    if len(raw_bytes) == 4:
+                        try:
+                            candidate = normalize_ip(socket.inet_ntoa(raw_bytes))
+                            if candidate:
+                                ip = candidate
+                                break
+                        except Exception:
+                            pass
 
             # Decode text properties
             decoded_props: Dict[str, Any] = {}
@@ -177,7 +185,8 @@ class MdnsScanner:
     def scan_sync(
         self,
         duration: float = 3.0,
-        on_service_found: Optional[Callable[[ServiceInfo], None]] = None
+        on_service_found: Optional[Callable[[ServiceInfo], None]] = None,
+        bind_ip: Optional[str] = None,
     ) -> List[ServiceInfo]:
         """
         Synchronously listen for mDNS advertisements for `duration` seconds.
@@ -187,14 +196,20 @@ class MdnsScanner:
         self._cleanup()
 
         try:
-            self._zeroconf = Zeroconf()
+            if bind_ip:
+                try:
+                    self._zeroconf = Zeroconf(interfaces=[bind_ip])
+                except Exception:
+                    self._zeroconf = Zeroconf()
+            else:
+                self._zeroconf = Zeroconf()
             self._listener = MdnsListener(on_service_discovered=on_service_found)
             self._browser = ServiceBrowser(self._zeroconf, self.service_types, self._listener)
             self._is_running = True
 
             start = time.time()
             while time.time() - start < duration and not self._stop_event.is_set():
-                time.sleep(0.2)
+                time.sleep(0.15)
 
             with self._listener._lock:
                 return list(self._listener.services.values())

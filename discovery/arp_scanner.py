@@ -52,8 +52,8 @@ class ArpScanner:
         results: List[ArpRecord] = []
 
         if not is_npcap_installed():
-            logger.warning("Npcap is not detected on this Windows system. ARP frame capture is unavailable.")
-            # We will still attempt in case npcap is in an unusual path, but handle failures gracefully
+            logger.warning("Npcap is not detected on this Windows system. Skipping Scapy L2 ARP capture.")
+            raise NpcapUnavailableError("Npcap is not installed on Windows.")
         
         try:
             from scapy.all import Ether, ARP, srp, conf
@@ -140,7 +140,7 @@ class ArpScanner:
         target_cidr: str,
         src_ip: Optional[str] = None,
         max_hosts: int = 1024,
-        max_workers: int = 64,
+        max_workers: int = 128,
     ) -> List[ArpRecord]:
         """
         Windows-native Layer 2 ARP sweep using iphlpapi.SendARP.
@@ -169,7 +169,8 @@ class ArpScanner:
                 src_ip_val = 0
 
         logger.info(f"Running Windows native SendARP sweep over {len(hosts)} hosts in {target_cidr}...")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, max(1, len(hosts)))) as executor:
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, max(1, len(hosts))))
+        try:
             futures = [executor.submit(self._send_arp_single, ip, src_ip_val) for ip in hosts]
             for fut in concurrent.futures.as_completed(futures):
                 if self._stop_requested.is_set():
@@ -180,6 +181,8 @@ class ArpScanner:
                         results.append(rec)
                 except Exception:
                     pass
+        finally:
+            executor.shutdown(wait=not self._stop_requested.is_set(), cancel_futures=True)
 
         logger.info(f"Windows SendARP sweep finished on {target_cidr}: {len(results)} hosts responded.")
         return results
