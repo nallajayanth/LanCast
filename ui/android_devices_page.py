@@ -112,18 +112,20 @@ class AndroidDeviceCard(QFrame):
 
         actions.addStretch()
 
-        pair_btn = QPushButton("Pair with Code...")
-        pair_btn.setProperty("class", "secondaryButton")
-        pair_btn.setCursor(Qt.PointingHandCursor)
-        pair_btn.clicked.connect(lambda: self.pair_clicked.emit(self.device.device_id))
-        actions.addWidget(pair_btn)
+        if device.ip_address != "USB":
+            pair_btn = QPushButton("Pair with Code...")
+            pair_btn.setProperty("class", "secondaryButton")
+            pair_btn.setCursor(Qt.PointingHandCursor)
+            pair_btn.clicked.connect(lambda: self.pair_clicked.emit(self.device.device_id))
+            actions.addWidget(pair_btn)
 
         if device.android_connection_status == ConnectionStatus.CONNECTED:
-            disc_btn = QPushButton("Disconnect")
-            disc_btn.setProperty("class", "secondaryButton")
-            disc_btn.setCursor(Qt.PointingHandCursor)
-            disc_btn.clicked.connect(lambda: self.disconnect_clicked.emit(self.device.device_id))
-            actions.addWidget(disc_btn)
+            if device.ip_address != "USB":
+                disc_btn = QPushButton("Disconnect")
+                disc_btn.setProperty("class", "secondaryButton")
+                disc_btn.setCursor(Qt.PointingHandCursor)
+                disc_btn.clicked.connect(lambda: self.disconnect_clicked.emit(self.device.device_id))
+                actions.addWidget(disc_btn)
 
             mirror_btn = QPushButton("Cast Screen")
             mirror_btn.setProperty("class", "primaryButton")
@@ -149,6 +151,7 @@ class AndroidDevicesPage(QWidget):
     mirror_requested = Signal(str)
     details_requested = Signal(str)
     manual_connect_requested = Signal(str, int)  # ip, port
+    scan_adb_requested = Signal()
     open_settings_requested = Signal()
 
     def __init__(
@@ -185,6 +188,12 @@ class AndroidDevicesPage(QWidget):
         self.scrcpy_pill = StatusBadge("scrcpy: Checking...", "default")
         header.addWidget(self.adb_pill)
         header.addWidget(self.scrcpy_pill)
+
+        self.scan_adb_btn = QPushButton("Scan ADB")
+        self.scan_adb_btn.setProperty("class", "secondaryButton")
+        self.scan_adb_btn.setCursor(Qt.PointingHandCursor)
+        self.scan_adb_btn.clicked.connect(self.scan_adb_requested.emit)
+        header.addWidget(self.scan_adb_btn)
         layout.addLayout(header)
 
         # Manual Direct Connect Bar
@@ -313,26 +322,28 @@ class AndroidDevicesPage(QWidget):
         return box
 
     def refresh_devices(self):
-        self.refresh_toolchain_status()
+        self.cards_container.setUpdatesEnabled(False)
+        try:
+            while self.cards_layout.count():
+                item = self.cards_layout.takeAt(0)
+                widget = item.widget()
+                if widget:
+                    widget.hide()
+                    widget.setParent(None)
+                    widget.deleteLater()
 
-        while self.cards_layout.count():
-            item = self.cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
+            android_devices = self.registry.get_android_devices()
+            if not android_devices:
+                self.cards_layout.addWidget(self._build_onboarding_empty_state())
+                return
 
-        android_devices = self.registry.get_android_devices()
-        if not android_devices:
-            self.cards_layout.addWidget(self._build_onboarding_empty_state())
-            return
-
-        for dev in android_devices:
-            card = AndroidDeviceCard(dev)
-            card.pair_clicked.connect(self.pair_requested.emit)
-            card.connect_clicked.connect(self.connect_requested.emit)
-            card.disconnect_clicked.connect(self.disconnect_requested.emit)
-            card.mirror_clicked.connect(self.mirror_requested.emit)
-            card.details_clicked.connect(self.details_requested.emit)
-            self.cards_layout.addWidget(card)
+            for dev in android_devices:
+                card = AndroidDeviceCard(dev)
+                card.pair_clicked.connect(self.pair_requested.emit)
+                card.connect_clicked.connect(self.connect_requested.emit)
+                card.disconnect_clicked.connect(self.disconnect_requested.emit)
+                card.mirror_clicked.connect(self.mirror_requested.emit)
+                card.details_clicked.connect(self.details_requested.emit)
+                self.cards_layout.addWidget(card)
+        finally:
+            self.cards_container.setUpdatesEnabled(True)

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget, QWidget,
     QTableWidget, QTableWidgetItem, QTextEdit, QHeaderView
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from core.device_model import NetworkDevice
 from ui.components.status_badge import StatusBadge
 from utils.network_utils import is_randomized_mac
@@ -13,6 +13,9 @@ from utils.network_utils import is_randomized_mac
 
 class DeviceDetailsDialog(QDialog):
     """Dialog showing comprehensive verified and inferred device information."""
+
+    pair_requested = Signal(str)
+    connect_requested = Signal(str)
 
     def __init__(self, device: NetworkDevice, parent=None):
         super().__init__(parent)
@@ -52,8 +55,22 @@ class DeviceDetailsDialog(QDialog):
         tabs.addTab(self._build_raw_json_tab(), "Raw JSON")
         layout.addWidget(tabs, 1)
 
-        # Close button
+        # Action & Close buttons
         btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(8)
+        if "LocalInterface" not in device.discovery_sources and device.ip_address != "USB":
+            pair_btn = QPushButton("Pair as Android...")
+            pair_btn.setProperty("class", "secondaryButton")
+            pair_btn.setCursor(Qt.PointingHandCursor)
+            pair_btn.clicked.connect(self._on_pair_clicked)
+            btn_layout.addWidget(pair_btn)
+
+            conn_btn = QPushButton("Connect via ADB")
+            conn_btn.setProperty("class", "successButton")
+            conn_btn.setCursor(Qt.PointingHandCursor)
+            conn_btn.clicked.connect(self._on_connect_clicked)
+            btn_layout.addWidget(conn_btn)
+
         btn_layout.addStretch()
         close_btn = QPushButton("Close")
         close_btn.setProperty("class", "secondaryButton")
@@ -61,6 +78,14 @@ class DeviceDetailsDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         btn_layout.addWidget(close_btn)
         layout.addLayout(btn_layout)
+
+    def _on_pair_clicked(self):
+        self.accept()
+        self.pair_requested.emit(self.device.device_id)
+
+    def _on_connect_clicked(self):
+        self.accept()
+        self.connect_requested.emit(self.device.device_id)
 
     def _create_table(self, rows: list) -> QTableWidget:
         table = QTableWidget(len(rows), 2)
