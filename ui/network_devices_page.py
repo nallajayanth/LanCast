@@ -22,10 +22,13 @@ class NetworkDevicesPage(QWidget):
     mirror_device_requested = Signal(str)
     refresh_requested = Signal()
 
+    CARDS_PAGE_SIZE = 48
+
     def __init__(self, registry: DeviceRegistry, parent=None):
         super().__init__(parent)
         self.registry = registry
         self._filtered_devices: List[NetworkDevice] = []
+        self._cards_limit = self.CARDS_PAGE_SIZE
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -208,65 +211,99 @@ class NetworkDevicesPage(QWidget):
             devices.sort(key=lambda d: d.last_seen, reverse=True)
 
         self._filtered_devices = devices
+        self._cards_limit = self.CARDS_PAGE_SIZE
         noun = "device" if len(devices) == 1 else "devices"
         self.summary_lbl.setText(f"{len(devices)} {noun} matching current filters")
-        self.render_cards(devices)
-        self.render_table(devices)
+        if self.view_stack.currentIndex() == 0:
+            self.render_cards(devices)
+        else:
+            self.render_table(devices)
+
+    def _set_view_mode(self, idx: int):
+        self.view_stack.setCurrentIndex(idx)
+        self.cards_mode_btn.setChecked(idx == 0)
+        self.table_mode_btn.setChecked(idx == 1)
+        if idx == 0:
+            self.render_cards(self._filtered_devices)
+        else:
+            self.render_table(self._filtered_devices)
 
     def render_cards(self, devices: List[NetworkDevice]):
-        while self.cards_layout.count():
-            item = self.cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
+        self.cards_container.setUpdatesEnabled(False)
+        try:
+            while self.cards_layout.count():
+                item = self.cards_layout.takeAt(0)
+                widget = item.widget()
+                if widget:
+                    widget.hide()
+                    widget.setParent(None)
+                    widget.deleteLater()
 
-        if not devices:
-            empty_frame = QFrame()
-            empty_frame.setObjectName("devicesEmptyCard")
-            empty_frame.setStyleSheet("""
-                QFrame#devicesEmptyCard {
-                    background-color: #111a2e;
-                    border: 1px dashed #26354d;
-                    border-radius: 14px;
-                }
-            """)
-            ev = QVBoxLayout(empty_frame)
-            ev.setContentsMargins(32, 40, 32, 40)
-            ev.setSpacing(10)
-            icon_lbl = QLabel()
-            icon_lbl.setPixmap(render_svg_pixmap("network", "#64748b", 28))
-            icon_lbl.setAlignment(Qt.AlignCenter)
-            ev.addWidget(icon_lbl)
-            empty = QLabel("No devices matched your search or filter criteria.")
-            empty.setStyleSheet("color: #94a3b8; font-size: 14px; font-weight: 500;")
-            empty.setAlignment(Qt.AlignCenter)
-            ev.addWidget(empty)
-            self.cards_layout.addWidget(empty_frame, 0, 0, 1, 2)
-            return
+            if not devices:
+                empty_frame = QFrame()
+                empty_frame.setObjectName("devicesEmptyCard")
+                empty_frame.setStyleSheet("""
+                    QFrame#devicesEmptyCard {
+                        background-color: #111a2e;
+                        border: 1px dashed #26354d;
+                        border-radius: 14px;
+                    }
+                """)
+                ev = QVBoxLayout(empty_frame)
+                ev.setContentsMargins(32, 40, 32, 40)
+                ev.setSpacing(10)
+                icon_lbl = QLabel()
+                icon_lbl.setPixmap(render_svg_pixmap("network", "#64748b", 28))
+                icon_lbl.setAlignment(Qt.AlignCenter)
+                ev.addWidget(icon_lbl)
+                empty = QLabel("No devices matched your search or filter criteria.")
+                empty.setStyleSheet("color: #94a3b8; font-size: 14px; font-weight: 500;")
+                empty.setAlignment(Qt.AlignCenter)
+                ev.addWidget(empty)
+                self.cards_layout.addWidget(empty_frame, 0, 0, 1, 2)
+                return
 
-        col = 0
-        row = 0
-        for dev in devices:
-            card = DeviceCard(dev)
-            card.details_clicked.connect(self.device_details_requested.emit)
-            card.pair_clicked.connect(self.pair_device_requested.emit)
-            card.connect_clicked.connect(self.connect_device_requested.emit)
-            card.mirror_clicked.connect(self.mirror_device_requested.emit)
-            self.cards_layout.addWidget(card, row, col)
-            col += 1
-            if col >= 2:
-                col = 0
-                row += 1
+            visible = devices[:self._cards_limit]
+            col = 0
+            row = 0
+            for dev in visible:
+                card = DeviceCard(dev)
+                card.details_clicked.connect(self.device_details_requested.emit)
+                card.pair_clicked.connect(self.pair_device_requested.emit)
+                card.connect_clicked.connect(self.connect_device_requested.emit)
+                card.mirror_clicked.connect(self.mirror_device_requested.emit)
+                self.cards_layout.addWidget(card, row, col)
+                col += 1
+                if col >= 2:
+                    col = 0
+                    row += 1
+
+            remaining = len(devices) - len(visible)
+            if remaining > 0:
+                more_row = row + (1 if col > 0 else 0)
+                more_btn = QPushButton(f"Load More Devices ({remaining} remaining) — or switch to Table view")
+                more_btn.setProperty("class", "secondaryButton")
+                more_btn.setCursor(Qt.PointingHandCursor)
+                more_btn.clicked.connect(self._load_more_cards)
+                self.cards_layout.addWidget(more_btn, more_row, 0, 1, 2)
+        finally:
+            self.cards_container.setUpdatesEnabled(True)
+
+    def _load_more_cards(self):
+        self._cards_limit += self.CARDS_PAGE_SIZE
+        self.render_cards(self._filtered_devices)
 
     def render_table(self, devices: List[NetworkDevice]):
-        self.table.setRowCount(len(devices))
-        for r, d in enumerate(devices):
-            self.table.setItem(r, 0, QTableWidgetItem(d.display_name))
-            self.table.setItem(r, 1, QTableWidgetItem(d.ip_address))
-            self.table.setItem(r, 2, QTableWidgetItem(d.mac_address or "—"))
-            self.table.setItem(r, 3, QTableWidgetItem(d.manufacturer or "Unknown"))
-            self.table.setItem(r, 4, QTableWidgetItem(d.device_category.value))
-            self.table.setItem(r, 5, QTableWidgetItem(d.online_status.value))
-            self.table.setItem(r, 6, QTableWidgetItem(", ".join(sorted(d.discovery_sources))))
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(devices))
+            for r, d in enumerate(devices):
+                self.table.setItem(r, 0, QTableWidgetItem(d.display_name))
+                self.table.setItem(r, 1, QTableWidgetItem(d.ip_address))
+                self.table.setItem(r, 2, QTableWidgetItem(d.mac_address or "—"))
+                self.table.setItem(r, 3, QTableWidgetItem(d.manufacturer or "Unknown"))
+                self.table.setItem(r, 4, QTableWidgetItem(d.device_category.value))
+                self.table.setItem(r, 5, QTableWidgetItem(d.online_status.value))
+                self.table.setItem(r, 6, QTableWidgetItem(", ".join(sorted(d.discovery_sources))))
+        finally:
+            self.table.setUpdatesEnabled(True)

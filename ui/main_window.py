@@ -1,12 +1,13 @@
 """Main window for LanCast desktop application."""
 
+import os
 from datetime import datetime
 from typing import Optional
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QLabel,
     QStackedWidget, QMessageBox, QFrame
 )
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer
 
 from app.config import AppConfig
 from core.device_model import NetworkDevice
@@ -28,7 +29,7 @@ from ui.pairing_dialog import PairingDialog
 from ui.device_details_page import DeviceDetailsDialog
 from ui.components.icons import get_svg_icon, render_svg_pixmap
 from workers.network_scan_worker import NetworkScanWorker
-from workers.connection_worker import ConnectionWorker
+from workers.connection_worker import ConnectionWorker, AdbScanWorker
 from utils.config_manager import ConfigManager
 from utils.logger import get_logger
 from utils.path_utils import get_resource_path
@@ -70,7 +71,14 @@ class MainWindow(QMainWindow):
 
         self.current_interface: Optional[NetworkInterfaceInfo] = None
         self.scan_worker: Optional[NetworkScanWorker] = None
+        self.adb_scan_worker: Optional[AdbScanWorker] = None
         self.active_conn_worker: Optional[ConnectionWorker] = None
+
+        # Debounce bursty discovery signals so the UI never freezes on large subnets
+        self._ui_refresh_timer = QTimer(self)
+        self._ui_refresh_timer.setSingleShot(True)
+        self._ui_refresh_timer.setInterval(250)
+        self._ui_refresh_timer.timeout.connect(self._flush_ui_updates)
 
         self.setWindowTitle("LanCast — WiFi Network Discovery & Screen Mirroring")
         self.resize(1180, 760)
@@ -112,6 +120,9 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._detect_initial_interface()
         self.switch_page(0)
+
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(350, self.start_adb_scan)
 
     def _load_stylesheet(self):
         qss_path = get_resource_path("ui/styles/theme.qss")
@@ -238,6 +249,7 @@ class MainWindow(QMainWindow):
         elif index == 1:
             self.devices_page.apply_filters()
         elif index == 2:
+            self.android_page.refresh_toolchain_status()
             self.android_page.refresh_devices()
         elif index == 3:
             self.mirror_page.refresh_sessions()
@@ -264,6 +276,7 @@ class MainWindow(QMainWindow):
         self.android_page.mirror_requested.connect(self.start_mirroring_session)
         self.android_page.details_requested.connect(self.show_device_details)
         self.android_page.manual_connect_requested.connect(self.manual_connect_android)
+        self.android_page.scan_adb_requested.connect(self.start_adb_scan)
 
         self.mirror_page.stop_mirroring_requested.connect(self.stop_mirroring_session)
         self.settings_page.settings_saved.connect(self.on_settings_saved)
@@ -332,31 +345,58 @@ class MainWindow(QMainWindow):
             self.bottom_status.setText("Stopping scan...")
             self.scan_worker.stop()
 
+    def start_adb_scan(self):
+        if self.adb_scan_worker and self.adb_scan_worker.isRunning():
+            return
+        self.android_page.scan_adb_btn.setEnabled(False)
+        self.android_page.scan_adb_btn.setText("Scanning ADB...")
+        bind_ip = self.current_interface.ip_address if self.current_interface else None
+        self.adb_scan_worker = AdbScanWorker(self.coordinator, bind_ip=bind_ip, parent=self)
+        self.adb_scan_worker.finished_signal.connect(self._on_adb_scan_finished)
+        self.adb_scan_worker.start()
+
+    def _on_adb_scan_finished(self, android_count: int):
+        self.android_page.scan_adb_btn.setEnabled(True)
+        self.android_page.scan_adb_btn.setText("Scan ADB")
+        self._flush_ui_updates()
+        if android_count > 0:
+            self.bottom_status.setText(f"{android_count} Android device(s) ready")
+
     def on_scan_progress(self, percent: int, message: str, phase: str):
         count = len(self.registry.get_all())
         self.dashboard_page.progress_widget.set_progress(percent, message, count, is_running=True)
         self.bottom_status.setText(f"{percent}% • {phase}")
 
     def on_device_discovered(self, device: NetworkDevice):
-        self.dashboard_page.refresh_stats(len(self.mirror_service.get_active_sessions()))
-        self.devices_page.apply_filters()
-        self.android_page.refresh_devices()
+        # Coalesce rapid updates (e.g. 150 ARP responses) into a single 250ms UI refresh
+        if not self._ui_refresh_timer.isActive():
+            self._ui_refresh_timer.start()
+
+    def _flush_ui_updates(self):
+        idx = self.stack.currentIndex()
+        if idx == 0:
+            self.dashboard_page.refresh_stats(len(self.mirror_service.get_active_sessions()))
+        elif idx == 1:
+            self.devices_page.apply_filters()
+        elif idx == 2:
+            self.android_page.refresh_devices()
+        elif idx == 3:
+            self.mirror_page.refresh_sessions()
         self._refresh_nav_badges()
 
     def on_scan_finished(self, total_count: int):
+        self._ui_refresh_timer.stop()
         self.dashboard_page.scan_btn.setEnabled(True)
         self.devices_page.refresh_btn.setEnabled(True)
         self.dashboard_page.progress_widget.set_progress(
             100, f"Scan finished — {total_count} devices identified", total_count, is_running=False
         )
         self.dashboard_page.set_last_scan_time(datetime.now())
-        self.dashboard_page.refresh_stats(len(self.mirror_service.get_active_sessions()))
-        self.devices_page.apply_filters()
-        self.android_page.refresh_devices()
-        self._refresh_nav_badges()
+        self._flush_ui_updates()
         self.bottom_status.setText(f"{total_count} devices • {self.current_interface.ip_address if self.current_interface else ''}")
 
     def on_scan_error(self, err_msg: str):
+        self._ui_refresh_timer.stop()
         self.dashboard_page.scan_btn.setEnabled(True)
         self.devices_page.refresh_btn.setEnabled(True)
         self.dashboard_page.progress_widget.set_progress(
@@ -369,6 +409,8 @@ class MainWindow(QMainWindow):
         dev = self.registry.get_by_id(device_id)
         if dev:
             dlg = DeviceDetailsDialog(dev, self)
+            dlg.pair_requested.connect(self.open_pairing_dialog)
+            dlg.connect_requested.connect(self.connect_android_device)
             dlg.exec()
 
     def open_pairing_dialog(self, device_id: str):
@@ -465,9 +507,12 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Clean shutdown of background scanners and active mirroring processes."""
         logger.info("Application closing: initiating clean shutdown...")
+        self._ui_refresh_timer.stop()
         if self.scan_worker and self.scan_worker.isRunning():
             self.scan_worker.stop()
             self.scan_worker.wait(2000)
+        if self.adb_scan_worker and self.adb_scan_worker.isRunning():
+            self.adb_scan_worker.wait(1500)
 
         ProcessManager.get_instance().cleanup_all()
         event.accept()
