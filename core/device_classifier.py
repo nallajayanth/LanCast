@@ -57,7 +57,20 @@ class DeviceClassifier:
         if any(k in vendor for k in iot_keywords) or any(k in hostname for k in ["esp-", "sonos", "hue-bridge", "echo-"]):
             return DeviceCategory.IOT, 0.88, False, False
 
-        # 5. Check Network Infrastructure (Routers, APs, Switches)
+        # 5. Check explicit Mobile / Android hostnames before generic gateway fallback
+        # (handles mobile hotspots like "Gateway / Hotspot (realme 12x 5G)" or "POCO X6 5G")
+        if "iphone" in hostname or "ipad" in hostname:
+            return DeviceCategory.MOBILE, 0.92, False, False
+
+        android_host_keywords = [
+            "android", "pixel", "galaxy", "redmi", "poco", "realme", "oneplus",
+            "oppo", "vivo", "iqoo", "xiaomi", "moto", "motorola", "nothing",
+            "honor", "infinix", "tecno"
+        ]
+        if any(k in hostname for k in android_host_keywords):
+            return DeviceCategory.MOBILE, 0.90, True, device.android_debugging_available
+
+        # 6. Check Network Infrastructure (Routers, APs, Switches)
         net_keywords = ["cisco", "tp-link", "netgear", "ubiquiti", "unifi", "mikrotik", "aruba", "synology", "zyxel"]
         if (
             any(k in vendor for k in net_keywords)
@@ -66,7 +79,7 @@ class DeviceClassifier:
         ):
             return DeviceCategory.NETWORK_DEVICE, 0.85, False, False
 
-        # 6. Check Computers
+        # 7. Check Computers
         pc_keywords = ["desktop", "laptop", "pc", "windows", "linux", "thinkpad", "latitude", "macbook", "surface", "optiplex"]
         pc_vendors = ["dell", "lenovo", "asustek", "intel", "super micro", "vmware", "oracle virtualbox"]
         has_workstation = any("_workstation." in st or "_smb." in st for st in service_types)
@@ -77,30 +90,26 @@ class DeviceClassifier:
         if any(k in vendor for k in pc_vendors):
             return DeviceCategory.COMPUTER, 0.70, False, False
 
-        # 7. Check Mobile Devices (Android and iOS)
-        mobile_vendors = ["samsung", "xiaomi", "oneplus", "motorola", "google", "htc", "oppo", "vivo", "huawei"]
-        if "iphone" in hostname or "ipad" in hostname:
-            return DeviceCategory.MOBILE, 0.92, False, False
-
-        if "android" in hostname or "pixel" in hostname or "galaxy" in hostname or "redmi" in hostname:
-            return DeviceCategory.MOBILE, 0.90, True, False
-
+        # 8. Check Mobile Vendors (Android and Apple)
+        mobile_vendors = [
+            "samsung", "xiaomi", "oneplus", "motorola", "google", "htc",
+            "oppo", "vivo", "huawei", "realme", "honor", "nothing"
+        ]
         if any(k in vendor for k in mobile_vendors):
-            # Highly likely mobile / Android
-            # Notice Google also makes Home/Nest, so check if speaker or mobile
-            if "google" in vendor:
-                if "home" in hostname or "nest" in hostname:
-                    return DeviceCategory.IOT, 0.80, False, False
-            return DeviceCategory.MOBILE, 0.70, True, False
+            if "google" in vendor and ("home" in hostname or "nest" in hostname):
+                return DeviceCategory.IOT, 0.80, False, False
+            return DeviceCategory.MOBILE, 0.72, True, device.android_debugging_available
 
         if "apple" in vendor:
-            # Could be iPhone, iPad, Mac, Watch, or Apple TV
             if "iphone" in hostname or "ipad" in hostname:
                 return DeviceCategory.MOBILE, 0.90, False, False
             if "watch" in hostname:
                 return DeviceCategory.IOT, 0.85, False, False
-            # Default Apple device fallback
             return DeviceCategory.COMPUTER, 0.50, False, False
+
+        # Preserve explicit Android flag (e.g. from ADB or manual connect)
+        if device.is_android:
+            return DeviceCategory.MOBILE, 0.90, True, device.android_debugging_available
 
         # Default fallback
         return category, confidence, is_android, android_debugging

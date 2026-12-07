@@ -3,6 +3,7 @@
 import threading
 from typing import Dict, List, Optional, Callable
 from core.device_model import NetworkDevice, DeviceCategory, OnlineStatus
+from core.device_classifier import DeviceClassifier
 from core.device_merger import DeviceMerger
 from utils.logger import get_logger
 
@@ -43,9 +44,15 @@ class DeviceRegistry:
             if match_id:
                 target = self._devices[match_id]
                 self._merger.merge_device(target, new_device)
+                if target.device_id != match_id:
+                    self._devices.pop(match_id, None)
+                    self._devices[target.device_id] = target
                 device_to_notify = target
             else:
-                # Direct addition
+                # Classify and enrich newly added device immediately
+                if (not new_device.manufacturer or new_device.manufacturer == "Unknown") and new_device.mac_address:
+                    new_device.manufacturer = self._merger.vendor_lookup.lookup(new_device.mac_address) or new_device.manufacturer
+                DeviceClassifier.apply_classification(new_device)
                 self._devices[new_device.device_id] = new_device
                 device_to_notify = new_device
 

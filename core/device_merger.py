@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import Dict, List, Optional
-from core.device_model import NetworkDevice, OnlineStatus, ServiceInfo, PairingStatus
+from core.device_model import NetworkDevice, OnlineStatus, ServiceInfo, PairingStatus, ConnectionStatus
 from core.device_classifier import DeviceClassifier
 from discovery.vendor_lookup import VendorLookup
 from utils.logger import get_logger
@@ -75,11 +75,16 @@ class DeviceMerger:
             target.android_debugging_available = True
         if update.adb_pairing_port:
             target.adb_pairing_port = update.adb_pairing_port
-            target.android_pairing_status = PairingStatus.PAIRING_AVAILABLE
+            if target.android_pairing_status == PairingStatus.UNPAIRED:
+                target.android_pairing_status = PairingStatus.PAIRING_AVAILABLE
+        if update.android_pairing_status == PairingStatus.PAIRED:
+            target.android_pairing_status = PairingStatus.PAIRED
         if update.adb_connect_port:
             target.adb_connect_port = update.adb_connect_port
         if update.adb_serial:
             target.adb_serial = update.adb_serial
+        if update.android_connection_status != ConnectionStatus.DISCONNECTED:
+            target.android_connection_status = update.android_connection_status
 
         # 10. Re-evaluate classification
         DeviceClassifier.apply_classification(target)
